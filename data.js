@@ -262,3 +262,30 @@ const HOMEWORK = [
   'Write the four safety rules on a card for your wallet', 'Walk two hours on public land you might hunt, and note any sign',
   'Practice skinning and gutting on a store-bought whole rabbit', 'Put 25 rounds through the .22 at 25 yards from sitting'
 ];
+
+// Target shooting (checked 2026-12-17). Land status from BLM's surface management map.
+const SHOOT_SPOTS = [
+  { id: 'sp-redrock', label: 'Red Rock spot (yours)', lat: 32.60089, lon: -111.25289,
+    land: 'BLM land, outside Ironwood Forest National Monument',
+    note: 'BLM rules apply: no shooting within 150 yards of homes, camps or livestock, and not across a road, trail or wash. Stay on existing roads to get there.' },
+  { id: 'sp-redington', label: 'Redington Pass area', lat: 32.3075, lon: -110.6,
+    land: 'Coronado National Forest',
+    note: 'Dispersed shooting is allowed outside posted closures. The old informal ranges by the road were shut down, so look for a spot with a clear dirt backstop away from the road and trailheads. Check Coronado alerts before you go.' }
+];
+const SHOOT_RULES = [
+  'Use a solid dirt backstop. Never shoot at a skyline, rock face or water.',
+  'Bring paper or cardboard targets on a freestanding stand, and pack out targets, casings and trash. No glass, appliances or electronics.',
+  'No tracers, steel-core ammo, exploding targets or fireworks. These start wildfires.',
+  'No shooting during fire restrictions. Check before every trip.',
+  'On BLM land: 150 yards from homes, camps and livestock. Never across a road, trail or wash, and never from a vehicle.',
+  'Closed: Ironwood Forest National Monument (red on the map), parts of Sonoran Desert National Monument, state parks, city and county parks, and State Trust land.',
+  'Know what is past your target. A rifle bullet can carry more than a mile in open desert.'
+];
+const SHOOT_LINKS = [
+  ['BLM Arizona shooting rules', 'https://www.blm.gov/programs/recreation/arizona/recreational-shooting'],
+  ['Coronado NF alerts', 'https://www.fs.usda.gov/alerts/coronado/alerts-notices'],
+  ['Arizona fire restrictions', 'https://dffm.az.gov/node/942']
+];
+const SHOOT_TOWNS = [['Marana', 32.4367, -111.2254], ['Tucson', 32.2226, -110.9747], ['Red Rock', 32.5459, -111.3189]];
+// Ironwood Forest NM boundary (BLM NLCS, simplified). Target shooting is closed inside.
+const IRONWOOD = [[-111.2871,32.2517],[-111.2871,32.2481],[-111.2701,32.2482],[-111.27,32.23],[-111.2524,32.2337],[-111.2523,32.2192],[-111.4751,32.2161],[-111.4746,32.3717],[-111.4238,32.3679],[-111.4238,32.3752],[-111.4408,32.3752],[-111.4408,32.3788],[-111.4238,32.3788],[-111.4238,32.386],[-111.4408,32.3861],[-111.4408,32.3933],[-111.4746,32.3935],[-111.4746,32.4034],[-111.5094,32.4035],[-111.5249,32.4224],[-111.5099,32.4224],[-111.511,32.4369],[-111.5259,32.4369],[-111.5259,32.4496],[-111.5601,32.4514],[-111.5601,32.4369],[-111.5516,32.4369],[-111.5516,32.4314],[-111.5572,32.4292],[-111.5516,32.43],[-111.5558,32.4224],[-111.6819,32.4196],[-111.6819,32.3744],[-111.7838,32.3744],[-111.7838,32.4195],[-111.7441,32.4195],[-111.7442,32.4631],[-111.7613,32.4631],[-111.7613,32.4776],[-111.7784,32.4776],[-111.7784,32.4849],[-111.787,32.4849],[-111.787,32.4921],[-111.7951,32.4921],[-111.7926,32.6227],[-111.7583,32.6227],[-111.7583,32.6517],[-111.7412,32.6517],[-111.7411,32.6699],[-111.7368,32.6699],[-111.7325,32.659],[-111.7153,32.659],[-111.7154,32.6518],[-111.7025,32.6518],[-111.7025,32.6481],[-111.6939,32.6481],[-111.6939,32.6554],[-111.6896,32.6554],[-111.694,32.6227],[-111.7069,32.6228],[-111.7069,32.6082],[-111.7241,32.6082],[-111.7242,32.5792],[-111.7414,32.5792],[-111.7413,32.5646],[-111.767,32.5647],[-111.767,32.5067],[-111.5692,32.5067],[-111.5692,32.5013],[-111.4665,32.5013],[-111.4664,32.5304],[-111.4494,32.5304],[-111.4494,32.5231],[-111.4366,32.5231],[-111.4237,32.5341],[-111.4023,32.5377],[-111.4023,32.5268],[-111.3895,32.5195],[-111.3895,32.5122],[-111.3766,32.5122],[-111.3766,32.505],[-111.3723,32.505],[-111.3725,32.4657],[-111.3471,32.4656],[-111.3471,32.4366],[-111.3725,32.4366],[-111.3725,32.4221],[-111.3557,32.4221],[-111.3555,32.3796],[-111.3725,32.3786],[-111.3726,32.3496],[-111.3897,32.3496],[-111.3897,32.335],[-111.3683,32.335],[-111.3726,32.3314],[-111.3726,32.3205],[-111.3555,32.3206],[-111.3554,32.3061],[-111.347,32.3061],[-111.347,32.2915],[-111.3554,32.2916],[-111.3554,32.2843],[-111.3512,32.2843],[-111.3512,32.277],[-111.3384,32.277],[-111.3384,32.2625],[-111.287,32.2627],[-111.2871,32.2517]];

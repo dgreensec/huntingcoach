@@ -12,7 +12,7 @@ const fmtDate = t => new Date(t).toLocaleDateString([], { weekday: 'short', mont
 const SPECIES = { cottontail: 'Cottontail', quail: 'Quail', other: 'Other' };
 
 // ---------- state ----------
-const blank = () => ({ theme: 'auto', lessons: {}, quiz: {}, gates: {}, checks: {}, homework: {}, pins: [], trip: {}, hunts: [], active: null, meat: [], lastLoc: null });
+const blank = () => ({ theme: 'auto', lessons: {}, quiz: {}, gates: {}, checks: {}, homework: {}, pins: [], spots: [], trip: {}, hunts: [], active: null, meat: [], lastLoc: null });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = blank(); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this phone'); } };
@@ -189,6 +189,75 @@ V.fc = id => {
   return `<a href="#learn" class="mute">‹ Learn</a><h2>${esc(c.title)}</h2><div class="card lesson" style="font-size:20px"><ol>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ol></div>`;
 };
 
+const allSpots = () => SHOOT_SPOTS.concat(S.spots || []);
+function inPoly(pt, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > pt.lat) !== (yj > pt.lat) && pt.lon < (xj - xi) * (pt.lat - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function parseCoords(t) {
+  t = t.trim();
+  const dec = t.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (dec) return { lat: +dec[1], lon: +dec[2] };
+  const parts = [...t.matchAll(/(\d+(?:\.\d+)?)\s*°\s*(?:(\d+(?:\.\d+)?)\s*['’′]\s*)?(?:(\d+(?:\.\d+)?)\s*["”″]\s*)?([NSEW])/gi)];
+  if (parts.length !== 2) return null;
+  const v = m => { const x = +m[1] + (+m[2] || 0) / 60 + (+m[3] || 0) / 3600; return /[SW]/i.test(m[4]) ? -x : x; };
+  const a = parts.find(m => /[NS]/i.test(m[4])), b = parts.find(m => /[EW]/i.test(m[4]));
+  return a && b ? { lat: v(a), lon: v(b) } : null;
+}
+function shootMap() {
+  const pts = allSpots().map(p => [p.lon, p.lat]).concat(IRONWOOD, SHOOT_TOWNS.map(t => [t[2], t[1]]));
+  if (S.lastLoc && dist(S.lastLoc, { lat: 32.4, lon: -111.2 }) < 150000) pts.push([S.lastLoc.lon, S.lastLoc.lat]);
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const k = Math.cos(32.4 * R), W = 380, pad = 22, px = 70;
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const sc = (W - 2 * px) / ((x1 - x0) * k), H = Math.round((y1 - y0) * sc + 2 * pad + 14);
+  const X = lon => px + (lon - x0) * k * sc, Y = lat => pad + 14 + (y1 - lat) * sc;
+  const shown = [];
+  const lab = p => { const x = X(p.lon), y = Y(p.lat); if (shown.some(([a, c]) => Math.abs(a - x) < 60 && Math.abs(c - y) < 16)) return ''; shown.push([x, y]); return `<text x="${x}" y="${y - 12}" fill="var(--ink)" font-size="12" font-weight="700" text-anchor="${x > W - 110 ? 'end' : x < 80 ? 'start' : 'middle'}">${esc(p.label.replace(' (yours)', '').replace(' area', ''))}</text>`; };
+  const poly = IRONWOOD.map(([lo, la]) => `${X(lo).toFixed(1)},${Y(la).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;background:var(--bg);border-radius:10px" role="img" aria-label="Map of shooting spots">
+    <polygon points="${poly}" fill="rgba(198,40,40,.18)" stroke="#c62828" stroke-width="2"/>
+    <text x="${X(-111.64)}" y="${Y(32.29)}" fill="#c62828" font-size="12" font-weight="700" text-anchor="middle">Ironwood Forest NM</text>
+    <text x="${X(-111.64)}" y="${Y(32.29) + 14}" fill="#c62828" font-size="11" text-anchor="middle">no target shooting</text>
+    ${SHOOT_TOWNS.map(([n, la, lo]) => `<circle cx="${X(lo)}" cy="${Y(la)}" r="3" fill="var(--mute)"/><text x="${n === 'Marana' ? X(lo) - 6 : X(lo) + 6}" y="${n === 'Marana' ? Y(la) + 4 : Y(la) + 13}" fill="var(--mute)" font-size="11" text-anchor="${n === 'Marana' ? 'end' : 'start'}">${n}</text>`).join('')}
+    ${allSpots().map(p => `<a href="#go-${p.id}"><circle cx="${X(p.lon)}" cy="${Y(p.lat)}" r="8" fill="var(--orange)" stroke="#1c1a17" stroke-width="1.5"/>${lab(p)}</a>`).join('')}
+    ${S.lastLoc && pts.length > allSpots().length + IRONWOOD.length + SHOOT_TOWNS.length ? `<circle cx="${X(S.lastLoc.lon)}" cy="${Y(S.lastLoc.lat)}" r="6" fill="#1e88e5" stroke="#fff" stroke-width="2"/>` : ''}
+  </svg>`;
+}
+V.shoot = () => `<a href="#field" class="mute">‹ Field</a><h2>Target shooting</h2>
+  <div class="card">${shootMap()}<p class="mute" style="margin-top:8px">Tap a spot to get distance and bearing. The blue dot is your last saved location.</p></div>
+  <div class="card list">${allSpots().map(p => `<a href="#go-${p.id}"><span>${esc(p.label)}<br><span class="mute">${esc(p.land || 'Your saved spot. Check who manages the land.')}${S.lastLoc ? ' · ' + fmtDist(dist(S.lastLoc, p)) : ''}</span></span><span>Go ›</span></a>`).join('')}</div>
+  <div class="card"><h3 style="margin-top:0">Check the land where you stand</h3>
+    <button class="pri" style="width:100%" data-landcheck>Check this spot</button>
+    <div id="landOut" style="margin-top:10px"></div></div>
+  <div class="card"><h3 style="margin-top:0">Save a spot</h3>
+    <label for="spName" style="margin-top:0">Name</label><input id="spName" placeholder="Wash north of the tank">
+    <label for="spCoords">Coordinates (leave empty to use where you are)</label><input id="spCoords" placeholder='32°36&apos;03.2"N 111°15&apos;10.4"W'>
+    <button style="width:100%;margin-top:10px" data-addspot>Save spot</button></div>
+  <div class="card"><h3 style="margin-top:0">Rules every time</h3><ul style="padding-left:22px">${SHOOT_RULES.map(r => `<li style="margin:6px 0">${esc(r)}</li>`).join('')}</ul>
+    ${SHOOT_LINKS.map(([t, u]) => `<p><a href="${u}" target="_blank" rel="noopener">${t} ↗</a></p>`).join('')}</div>`;
+async function landCheck() {
+  const out = $('#landOut'); out.textContent = 'Getting GPS…';
+  let l; try { l = await getPos(); } catch (e) { out.textContent = e.message; return; }
+  const iw = inPoly(l, IRONWOOD);
+  let html = `<p><b>${l.lat.toFixed(5)}, ${l.lon.toFixed(5)}</b></p>` + (iw ? '<p style="color:var(--bad);font-weight:700">You are inside Ironwood Forest National Monument. Target shooting is closed here.</p>' : '<p>Not inside Ironwood Forest National Monument.</p>');
+  out.innerHTML = html + '<p class="mute">Asking BLM who manages this land…</p>';
+  try {
+    const q = `geometry=${l.lon},${l.lat}&geometryType=esriGeometryPoint&sr=4326&tolerance=1&mapExtent=${l.lon - .05},${l.lat - .05},${l.lon + .05},${l.lat + .05}&imageDisplay=400,400,96&returnGeometry=false&f=json`;
+    const base = 'https://gis.blm.gov/arcgis/rest/services/lands/';
+    const [a, b] = await Promise.all([fetch(`${base}BLM_Natl_SMA_LimitedScale/MapServer/identify?layers=all:1&${q}`).then(r => r.json()), fetch(`${base}BLM_Natl_NLCS_NM_NCA_poly/MapServer/identify?layers=all&${q}`).then(r => r.json())]);
+    const ag = a.results?.[0]?.attributes || {}, code = ag.ADMIN_AGENCY_CODE;
+    const names = { BLM: 'BLM land', USFS: 'National Forest', ST: 'State Trust land', PVT: 'Private land', NPS: 'National Park Service', FWS: 'National Wildlife Refuge', BIA: 'Tribal land', DOD: 'Military land', LG: 'City or county land' };
+    const mon = b.results?.[0]?.value;
+    const verdict = { BLM: 'Shooting is generally allowed outside closed areas.', USFS: 'Shooting is generally allowed outside posted closures.', ST: 'Target shooting is not allowed here.', PVT: 'You need the owner\u2019s permission.', NPS: 'Shooting is not allowed.', FWS: 'Shooting is not allowed.', BIA: 'You need tribal permission.', DOD: 'Stay out.', LG: 'Usually closed. Check local rules.' }[code] || '';
+    out.innerHTML = html + `<p><b>${esc(names[code] || (a.results?.length ? code || 'Unknown' : 'No record (often private land)'))}</b>${mon ? `, inside <b>${esc(mon)}</b>` : ''}. ${esc(verdict)}</p><p class="mute">From BLM's land map, which can be out of date. Posted signs and closures win.</p>`;
+  } catch (e) { out.innerHTML = html + '<p class="mute">No signal, so I could only check the Ironwood boundary. Try again when you have service.</p>'; }
+}
+
 const PIN_TYPES = ['Truck', 'Rabbit', 'Covey', 'Sign', 'Water', 'Other'];
 V.field = () => {
   const sun = S.lastLoc ? sunDay(S.lastLoc) : null;
@@ -200,6 +269,7 @@ V.field = () => {
     ${S.pins.length ? `<div class="list" style="margin-top:12px">${S.pins.slice().reverse().map(p => `<a href="#go-${p.id}"><span>${esc(p.label)}<br><span class="mute">${fmtTime(p.t)} · ${fmtDate(p.t)}</span></span><span>Go ›</span></a>`).join('')}</div>
     <button class="sm danger" style="margin-top:10px" data-clearpins>Clear all pins</button>` : '<p class="mute" style="margin-top:10px">Pin your truck before you walk away from it.</p>'}
   </div>
+  <a href="#shoot" class="btn big" style="width:100%;margin-bottom:14px">Target shooting spots</a>
   <div class="card"><h3 style="margin-top:0">Light today</h3>
     ${sun ? `<div class="grid2">
       <div><div class="mute">First light</div><div class="stat">${sun.dawn ? fmtTime(sun.dawn) : '–'}</div></div>
@@ -215,14 +285,14 @@ V.field = () => {
 
 let goId = null, watchId = null, here = null;
 V.go = id => {
-  const p = S.pins.find(x => x.id === id); if (!p) return V.field();
-  goId = id;
+  const p = S.pins.find(x => x.id === id) || allSpots().find(x => x.id === id); if (!p) return V.field();
+  goId = id; const isPin = S.pins.includes(p), mine = (S.spots || []).includes(p);
   if (watchId == null && navigator.geolocation) watchId = navigator.geolocation.watchPosition(pos => {
     here = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) };
     S.lastLoc = { ...here, t: Date.now() }; drawGo();
   }, () => { const s = $('#goStatus'); if (s) s.textContent = 'Waiting for GPS. Step into the open.'; }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
   setTimeout(drawGo);
-  return `<a href="#field" class="mute">‹ Field</a><h2>To: ${esc(p.label)}</h2>
+  return `<a href="${isPin ? '#field' : '#shoot'}" class="mute">‹ ${isPin ? 'Field' : 'Shooting spots'}</a><h2>To: ${esc(p.label)}</h2>
   <div class="card" style="text-align:center">
     <svg class="arrow" id="goArrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="3" opacity=".3"/><path d="M50 8 L70 62 L50 52 L30 62 Z" fill="var(--orange)"/></svg>
     <div class="stat" id="goDist" style="font-size:44px">–</div>
@@ -231,10 +301,12 @@ V.go = id => {
     ${compassOn ? '' : '<button class="sm" data-compass>Turn on compass arrow</button>'}
   </div>
   <p class="mute">The bearing is true north. Your baseplate compass points to magnetic north, which is about 10° east of true north in Arizona. Without the compass arrow, face the bearing with your compass and walk to a landmark on that line.</p>
-  <button class="sm danger" data-delpin="${p.id}">Delete this pin</button>`;
+  ${p.note ? `<div class="card"><b>${esc(p.land)}</b><p style="margin-top:6px">${esc(p.note)}</p></div>` : ''}
+  <a class="btn" style="width:100%;margin-bottom:12px" href="https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}" target="_blank" rel="noopener">Driving directions (needs signal)</a>
+  ${isPin ? `<button class="sm danger" data-delpin="${p.id}">Delete this pin</button>` : mine ? `<button class="sm danger" data-delspot="${p.id}">Delete this spot</button>` : ''}`;
 };
 function drawGo() {
-  const p = S.pins.find(x => x.id === goId), d = $('#goDist'); if (!p || !d) return;
+  const p = S.pins.find(x => x.id === goId) || allSpots().find(x => x.id === goId), d = $('#goDist'); if (!p || !d) return;
   if (!here) return;
   const m = dist(here, p), b = bearing(here, p);
   d.textContent = fmtDist(m);
@@ -332,7 +404,7 @@ function render() {
   if (name !== 'go' && watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; here = null; goId = null; }
   const fn = V[name] || V.home;
   view.innerHTML = fn(arg);
-  const tab = { home: 'home', learn: 'learn', lesson: 'learn', fc: 'learn', field: 'field', go: 'field', log: 'log', hunt: 'log', meat: 'log', kit: 'kit' }[name] || 'home';
+  const tab = { home: 'home', learn: 'learn', lesson: 'learn', fc: 'learn', field: 'field', go: 'field', shoot: 'field', log: 'log', hunt: 'log', meat: 'log', kit: 'kit' }[name] || 'home';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab));
 }
 addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
@@ -364,6 +436,16 @@ document.addEventListener('click', async ev => {
   else if (d.delpin) { if (b.dataset.armed) { S.pins = S.pins.filter(p => p.id !== d.delpin); save(); location.hash = '#field'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete'; } }
   else if ('locate' in d) { toast('Getting GPS…'); try { await getPos(); render(); toast('Location updated'); } catch (e) { toast(e.message); } }
   else if ('compass' in d) startCompass();
+  else if ('landcheck' in d) landCheck();
+  else if ('addspot' in d) {
+    const name = $('#spName').value.trim() || 'My spot', txt = $('#spCoords').value.trim();
+    let c = txt ? parseCoords(txt) : null;
+    if (txt && !c) return toast('Could not read those coordinates');
+    if (!c) { toast('Getting GPS…'); try { c = await getPos(); } catch (e) { return toast(e.message); } }
+    (S.spots ||= []).push({ id: 's' + uid(), label: name, lat: +c.lat.toFixed(6), lon: +c.lon.toFixed(6), t: Date.now() });
+    save(); render(); toast('Spot saved');
+  }
+  else if (d.delspot) { if (b.dataset.armed) { S.spots = S.spots.filter(p => p.id !== d.delspot); save(); location.hash = '#shoot'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete'; } }
   else if ('themeToggle' in d) { S.theme = S.theme === 'red' ? 'auto' : 'red'; save(); applyTheme(); render(); }
   else if ('starthunt' in d) {
     const h = { id: uid(), start: Date.now(), place: $('#hPlace').value.trim(), sp: $('#hSp').value, gun: $('#hGun').value, wx: $('#hWx').value.trim(), notes: '', events: [] };
