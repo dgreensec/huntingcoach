@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>HuntingCoach</title>
+<meta name="description" content="Offline hunting coach: lessons, checklists, trip plan, field tools and a hunt and meat log.">
+<meta name="theme-color" content="#1c1a17">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="HuntCoach">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+:root{--orange:#f26a1b;--brown:#5b4532;--bg:#f7f6f3;--card:#fff;--ink:#1c1a17;--mute:#6b645c;--line:#e2ddd5;--good:#2f7d32;--bad:#c62828;--tab:#1c1a17;--tabink:#d9d3ca}
+:root[data-theme=dark]{--bg:#141311;--card:#1f1d1a;--ink:#f2eee8;--mute:#a59d92;--line:#35312c;--tab:#0c0b0a;--tabink:#a59d92}
+:root[data-theme=red]{--orange:#ff3b2f;--brown:#5a0e0a;--bg:#000;--card:#120201;--ink:#ff4a3d;--mute:#a8261d;--line:#3a0905;--good:#ff4a3d;--bad:#ff4a3d;--tab:#000;--tabink:#a8261d}
+@media (prefers-color-scheme:dark){:root:not([data-theme]){--bg:#141311;--card:#1f1d1a;--ink:#f2eee8;--mute:#a59d92;--line:#35312c;--tab:#0c0b0a;--tabink:#a59d92}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;overflow-x:clip}
+body{padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{background:var(--brown);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 18px 14px;display:flex;align-items:center;gap:12px}
+:root[data-theme=red] header{color:var(--ink)}
+header h1{margin:0;font-size:22px;line-height:1.1;flex:1}
+header .sos{background:#c62828;color:#fff;border:0;border-radius:10px;font-weight:800;font-size:16px;padding:10px 14px;min-height:44px}
+:root[data-theme=red] header .sos{background:#5a0e0a;color:var(--ink)}
+main{max-width:720px;margin:0 auto;padding:16px}
+h2{font-size:28px;line-height:1.1;margin:8px 0 14px}
+h3{font-size:19px;margin:22px 0 8px}
+p{margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:0 0 14px}
+.hero{background:var(--orange);color:#1c1a17;border:0}
+:root[data-theme=red] .hero{background:#2a0402;color:var(--ink)}
+.hero .big{font-size:34px;font-weight:800;line-height:1.05}
+.mute{color:var(--mute);font-size:15px}
+.hero .mute{color:inherit;opacity:.8}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+button,.btn{font:inherit;font-weight:650;border-radius:12px;border:2px solid var(--ink);background:transparent;color:var(--ink);min-height:52px;padding:10px 14px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;text-align:center}
+button.pri,.btn.pri{background:var(--orange);border-color:var(--orange);color:#1c1a17}
+:root[data-theme=red] button.pri{color:#000}
+button.big{min-height:72px;font-size:19px;width:100%}
+button.sm{min-height:44px;font-size:15px;padding:6px 12px;border-width:1.5px}
+button.danger{border-color:var(--bad);color:var(--bad)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+input,select,textarea{font:inherit;font-size:17px;width:100%;padding:12px;border-radius:10px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:50px}
+textarea{min-height:90px}
+label{display:block;font-size:15px;color:var(--mute);margin:10px 0 4px}
+ul.check{list-style:none;padding:0;margin:0}
+ul.check li{border-top:1px solid var(--line)}
+ul.check li:first-child{border-top:0}
+ul.check label{display:flex;gap:14px;align-items:center;color:var(--ink);font-size:17px;margin:0;padding:12px 2px;min-height:52px}
+ul.check input{width:28px;height:28px;min-height:0;flex:none;accent-color:var(--orange)}
+ul.check .done{color:var(--mute);text-decoration:line-through}
+.list a,.list button{display:flex;width:100%;justify-content:space-between;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:14px 2px;min-height:56px;color:var(--ink);text-decoration:none;font-weight:600}
+.list>:first-child{border-top:0}
+.pill{display:inline-block;white-space:nowrap;flex:none;font-size:13px;font-weight:700;padding:3px 9px;border-radius:99px;background:var(--line);color:var(--ink)}
+.pill.on{background:var(--good);color:#fff}
+.bar{height:10px;border-radius:9px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--orange)}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--tab);display:grid;grid-template-columns:repeat(5,1fr);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav a{color:var(--tabink);text-decoration:none;text-align:center;font-size:13px;font-weight:700;padding:10px 0 8px;min-height:64px;display:flex;flex-direction:column;align-items:center;gap:3px}
+nav a svg{width:26px;height:26px}
+nav a.on{color:var(--orange)}
+.lesson ol,.lesson ul{padding-left:22px}.lesson li{margin:6px 0}
+.q{border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.q button{width:100%;margin:6px 0;justify-content:flex-start;min-height:50px;border-width:1.5px}
+.q button.right{background:var(--good);border-color:var(--good);color:#fff}
+.q button.wrong{border-color:var(--bad);color:var(--bad)}
+.stat{font-size:32px;font-weight:800;line-height:1}
+.ev{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:10px 0;font-size:16px}
+.ev:first-child{border-top:0}
+.arrow{width:150px;height:150px;margin:6px auto;display:block;transition:transform .2s}
+@media (prefers-reduced-motion:reduce){.arrow{transition:none}}
+#sos{position:fixed;inset:0;background:#000;color:#fff;z-index:20;overflow:auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom));display:none}
+#sos.open{display:block}
+#sos .coord{font-size:40px;font-weight:800;line-height:1.1;letter-spacing:.5px;word-break:break-word}
+#sos button{border-color:#fff;color:#fff}
+#sos button.pri{background:#c62828;border-color:#c62828;color:#fff}
+#sos .card{background:#151515;border-color:#333;color:#fff}
+#strobe{position:fixed;inset:0;z-index:30;display:none;background:#000}
+#toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-weight:600;z-index:40;display:none;max-width:90vw}
+.lock{font-size:13px}
+</style>
+</head>
+<body>
+<header><h1>HuntingCoach</h1><button class="sos" id="sosBtn" aria-label="Emergency screen">SOS</button></header>
+<main id="view"><p>Loading…</p></main>
+<nav id="tabs">
+  <a href="#home" data-t="home"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>Today</a>
+  <a href="#learn" data-t="learn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5a2 2 0 012-2h13v16H6a2 2 0 00-2 2z"/><path d="M4 21V5"/></svg>Learn</a>
+  <a href="#field" data-t="field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>Field</a>
+  <a href="#log" data-t="log"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 4h11v16H5V7z"/><path d="M9 10h7M9 14h7"/></svg>Log</a>
+  <a href="#kit" data-t="kit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="7" width="16" height="13" rx="2"/><path d="M9 7V5h6v2M4 12h16"/></svg>Kit</a>
+</nav>
+<div id="sos" role="dialog" aria-label="Emergency"></div>
+<div id="strobe"></div>
+<div id="toast" role="status"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

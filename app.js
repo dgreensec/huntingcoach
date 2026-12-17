@@ -1,0 +1,475 @@
+'use strict';
+{
+const KEY = 'huntingcoach.v1';
+const $ = s => document.querySelector(s);
+const view = $('#view');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const pad = n => String(n).padStart(2, '0');
+const localDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtTime = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtDate = t => new Date(t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+const SPECIES = { cottontail: 'Cottontail', quail: 'Quail', other: 'Other' };
+
+// ---------- state ----------
+const blank = () => ({ theme: 'auto', lessons: {}, quiz: {}, gates: {}, checks: {}, homework: {}, pins: [], trip: {}, hunts: [], active: null, meat: [], lastLoc: null });
+let S;
+try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = blank(); }
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this phone'); } };
+try { navigator.storage?.persist?.(); } catch (e) {}
+
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = 'none', 2200);
+}
+function applyTheme() {
+  const r = document.documentElement;
+  if (S.theme === 'auto') r.removeAttribute('data-theme'); else r.dataset.theme = S.theme;
+  const m = document.querySelector('meta[name=theme-color]');
+  m.content = S.theme === 'red' ? '#000000' : '#1c1a17';
+}
+applyTheme();
+
+// ---------- location ----------
+function getPos(timeout = 15000) {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('No GPS on this device'));
+    navigator.geolocation.getCurrentPosition(p => {
+      const loc = { lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy), t: Date.now() };
+      S.lastLoc = loc; save(); res(loc);
+    }, e => rej(new Error(e.code === 1 ? 'Location permission is off. Turn it on for this app in your phone settings.' : 'No GPS fix yet. Step into the open and try again.')),
+    { enableHighAccuracy: true, timeout, maximumAge: 20000 });
+  });
+}
+const R = Math.PI / 180;
+function dist(a, b) {
+  const dLat = (b.lat - a.lat) * R, dLon = (b.lon - a.lon) * R;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * R) * Math.cos(b.lat * R) * Math.sin(dLon / 2) ** 2;
+  return 6371000 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+function bearing(a, b) {
+  const y = Math.sin((b.lon - a.lon) * R) * Math.cos(b.lat * R);
+  const x = Math.cos(a.lat * R) * Math.sin(b.lat * R) - Math.sin(a.lat * R) * Math.cos(b.lat * R) * Math.cos((b.lon - a.lon) * R);
+  return (Math.atan2(y, x) / R + 360) % 360;
+}
+const fmtDist = m => { const yd = m * 1.0936; return yd < 1000 ? `${Math.round(yd)} yd` : `${(m / 1609.34).toFixed(2)} mi`; };
+const card8 = d => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(d / 45) % 8];
+function dms(v, pos, neg) {
+  const a = Math.abs(v), d = Math.floor(a), mf = (a - d) * 60, m = Math.floor(mf), s = ((mf - m) * 60).toFixed(1);
+  return `${d}° ${m}' ${s}" ${v >= 0 ? pos : neg}`;
+}
+
+// ---------- sun ----------
+function sunEvent(date, lat, lon, rise, zenith) {
+  const start = new Date(date.getFullYear(), 0, 0);
+  const N = Math.floor((new Date(date.getFullYear(), date.getMonth(), date.getDate()) - start) / 864e5);
+  const lngHour = lon / 15, t = N + ((rise ? 6 : 18) - lngHour) / 24;
+  const M = 0.9856 * t - 3.289;
+  let L = (M + 1.916 * Math.sin(M * R) + 0.020 * Math.sin(2 * M * R) + 282.634 + 360) % 360;
+  let RA = (Math.atan(0.91764 * Math.tan(L * R)) / R + 360) % 360;
+  RA = (RA + Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90) / 15;
+  const sinDec = 0.39782 * Math.sin(L * R), cosDec = Math.cos(Math.asin(sinDec));
+  const cosH = (Math.cos(zenith * R) - sinDec * Math.sin(lat * R)) / (cosDec * Math.cos(lat * R));
+  if (cosH > 1 || cosH < -1) return null;
+  const H = (rise ? 360 - Math.acos(cosH) / R : Math.acos(cosH) / R) / 15;
+  const T = H + RA - 0.06571 * t - 6.622;
+  const UT = ((T - lngHour) % 24 + 24) % 24;
+  const mid = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  let ms = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) + UT * 36e5;
+  while (ms < mid) ms += 864e5;
+  while (ms >= mid + 864e5) ms -= 864e5;
+  return ms;
+}
+function sunDay(loc, d = new Date()) {
+  return {
+    dawn: sunEvent(d, loc.lat, loc.lon, true, 96), rise: sunEvent(d, loc.lat, loc.lon, true, 90.833),
+    set: sunEvent(d, loc.lat, loc.lon, false, 90.833), dusk: sunEvent(d, loc.lat, loc.lon, false, 96)
+  };
+}
+
+// ---------- compass ----------
+let heading = null, compassOn = false;
+function onOrient(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === 'number') h = e.webkitCompassHeading;
+  else if (e.absolute && typeof e.alpha === 'number') h = (360 - e.alpha) % 360;
+  if (h != null) { heading = (h + (screen.orientation?.angle || 0)) % 360; drawGo(); }
+}
+async function startCompass() {
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      const r = await DeviceOrientationEvent.requestPermission();
+      if (r !== 'granted') { toast('Compass permission denied'); return; }
+    }
+    if ('ondeviceorientationabsolute' in window) addEventListener('deviceorientationabsolute', onOrient);
+    else addEventListener('deviceorientation', onOrient);
+    compassOn = true; render();
+  } catch (e) { toast('Compass not available'); }
+}
+
+// ---------- helpers ----------
+const level = () => { for (const L of LEVELS) if (L.gates.some((g, i) => !S.gates[`${L.n}-${i}`])) return L; return LEVELS[LEVELS.length - 1]; };
+const gatesDone = L => L.gates.filter((g, i) => S.gates[`${L.n}-${i}`]).length;
+const parseD = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const openSeasons = () => { const today = parseD(localDate()); return SEASONS.filter(s => parseD(s.open) <= today && today <= parseD(s.close)); };
+const daysLeft = s => Math.round((parseD(s.close) - parseD(localDate())) / 864e5);
+const active = () => S.hunts.find(h => h.id === S.active);
+function takenToday(sp) {
+  const today = localDate(); let n = 0;
+  for (const h of S.hunts) for (const e of h.events) if (e.type === 'harvest' && e.sp === sp && localDate(new Date(e.t)) === today) n++;
+  return n;
+}
+function harvestCounts(h) { const c = {}; for (const e of h.events) if (e.type === 'harvest') c[e.sp] = (c[e.sp] || 0) + 1; return c; }
+const EVT = { saw: 'Saw game', sign: 'Sign', hit: 'Shot: hit', miss: 'Shot: miss', lost: 'Lost animal', note: 'Note', harvest: 'Harvest' };
+const checklist = (id, items, store) => `<ul class="check">${items.map((it, i) => {
+  const on = store[i]; return `<li><label><input type="checkbox" data-chk="${id}" data-i="${i}" ${on ? 'checked' : ''}><span class="${on ? 'done' : ''}">${esc(it)}</span></label></li>`;
+}).join('')}</ul>`;
+
+// ---------- views ----------
+const V = {};
+
+V.home = () => {
+  const L = level(), done = gatesDone(L), next = L.gates.findIndex((g, i) => !S.gates[`${L.n}-${i}`]);
+  const nextLesson = LESSONS.find(l => !S.lessons[l.id]);
+  const h = active();
+  const sun = S.lastLoc ? sunDay(S.lastLoc) : null;
+  return `
+  ${h ? `<a class="card hero" href="#log" style="display:block;text-decoration:none"><div class="mute">Hunt in progress since ${fmtTime(h.start)}</div><div class="big">${esc(h.place || 'Hunt')}</div><div>Tap to log what you see</div></a>` : ''}
+  <div class="card ${h ? '' : 'hero'}">
+    <div class="mute">Level ${L.n} of 4</div>
+    <div class="big" style="font-size:${h ? 26 : 34}px;font-weight:800;line-height:1.05">${esc(L.name)}</div>
+    <p style="margin-top:6px">${esc(L.focus)}</p>
+    <div class="bar" style="background:rgba(0,0,0,.15)"><i style="width:${done / L.gates.length * 100}%"></i></div>
+    <p class="mute" style="margin-top:6px">${done} of ${L.gates.length} gates passed${next >= 0 ? `. Next: ${esc(L.gates[next])}` : ''}</p>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Open now in Arizona</h3>
+    ${openSeasons().map(s => `<div class="ev"><span><b>${esc(s.name)}</b><br><span class="mute">${s.bag} a day, ${s.poss} in possession</span></span><span class="pill on">${daysLeft(s)} days left</span></div>`).join('') || '<p class="mute">Nothing in this list is open today.</p>'}
+    <p class="mute" style="margin-top:8px">Checked ${REGS_CHECKED}. Always confirm in the current AZGFD booklet.</p>
+  </div>
+  ${sun ? `<div class="card"><h3 style="margin-top:0">Light today</h3><div class="grid2">
+    <div><div class="mute">First light</div><div class="stat">${sun.dawn ? fmtTime(sun.dawn) : '–'}</div></div>
+    <div><div class="mute">Last light</div><div class="stat">${sun.dusk ? fmtTime(sun.dusk) : '–'}</div></div></div>
+    <p class="mute" style="margin-top:8px">Sunrise ${sun.rise ? fmtTime(sun.rise) : '–'}, sunset ${sun.set ? fmtTime(sun.set) : '–'}, at your last saved location.</p></div>` : ''}
+  ${nextLesson ? `<a class="card" href="#lesson-${nextLesson.id}" style="display:block;text-decoration:none;color:inherit"><div class="mute">Your next lesson</div><b style="font-size:20px">${esc(nextLesson.title)}</b><div class="mute">${nextLesson.mins} minutes</div></a>` : ''}
+  <div class="card"><h3 style="margin-top:0">Homework</h3>${checklist('homework', HOMEWORK, S.homework)}</div>`;
+};
+
+V.learn = () => `
+  <h2>Learn</h2>
+  <div class="card list">${LESSONS.map(l => `<a href="#lesson-${l.id}"><span>${typeof l.n === 'number' ? 'Lesson ' + l.n : 'Species'}: ${esc(l.title)}</span><span class="pill ${S.lessons[l.id] ? 'on' : ''}">${S.lessons[l.id] ? 'Done' : l.mins + ' min'}</span></a>`).join('')}</div>
+  <h3>Quick cards for the field</h3>
+  <div class="card list">${FIELD_CARDS.map(c => `<a href="#fc-${c.id}"><span>${esc(c.title)}</span><span>›</span></a>`).join('')}</div>
+  <h3>Your path</h3>
+  ${LEVELS.map(L => `<div class="card"><div class="row" style="justify-content:space-between"><b>Level ${L.n}: ${esc(L.name)}</b><span class="pill ${gatesDone(L) === L.gates.length ? 'on' : ''}">${gatesDone(L)}/${L.gates.length}</span></div>
+    <p class="mute">${esc(L.focus)}</p>
+    ${checklist('gate-' + L.n, L.gates, Object.fromEntries(L.gates.map((g, i) => [i, S.gates[`${L.n}-${i}`]])))}</div>`).join('')}`;
+
+function renderBlock([k, a, b]) {
+  if (k === 'p') return `<p>${esc(a)}</p>`;
+  if (k === 'h') return `<h3>${esc(a)}</h3>`;
+  if (k === 'ol' || k === 'ul') return `<${k}>${a.map(x => `<li>${esc(x)}</li>`).join('')}</${k}>`;
+  if (k === 'link') return `<p><a href="${esc(b)}" target="_blank" rel="noopener">${esc(a)} ↗</a></p>`;
+  return '';
+}
+V.lesson = id => {
+  const l = LESSONS.find(x => x.id === id); if (!l) return V.learn();
+  const ans = (S.quiz[id] ||= {});
+  return `<a href="#learn" class="mute">‹ Learn</a>
+  <h2>${esc(l.title)}</h2>
+  <div class="card lesson">${l.body.map(renderBlock).join('')}</div>
+  ${l.quiz ? `<div class="card"><h3 style="margin-top:0">Check yourself</h3>${l.quiz.map((q, qi) => `<div class="q"><b>${esc(q.q)}</b>${q.a.map((a, ai) => {
+    const picked = ans[qi] === ai; const cls = picked ? (ai === q.c ? 'right' : 'wrong') : (ans[qi] != null && ai === q.c ? 'right' : '');
+    return `<button class="${cls}" data-quiz="${id}" data-q="${qi}" data-a="${ai}">${esc(a)}</button>`;
+  }).join('')}</div>`).join('')}</div>` : ''}
+  <button class="big ${S.lessons[id] ? '' : 'pri'}" data-learned="${id}">${S.lessons[id] ? 'Learned ✓ (tap to undo)' : 'Mark as learned'}</button>`;
+};
+V.fc = id => {
+  const c = FIELD_CARDS.find(x => x.id === id); if (!c) return V.learn();
+  return `<a href="#learn" class="mute">‹ Learn</a><h2>${esc(c.title)}</h2><div class="card lesson" style="font-size:20px"><ol>${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ol></div>`;
+};
+
+const PIN_TYPES = ['Truck', 'Rabbit', 'Covey', 'Sign', 'Water', 'Other'];
+V.field = () => {
+  const sun = S.lastLoc ? sunDay(S.lastLoc) : null;
+  const truck = S.pins.find(p => p.label === 'Truck');
+  return `<h2>Field</h2>
+  ${truck ? `<a href="#go-${truck.id}" class="btn pri big" style="width:100%;margin-bottom:14px">Back to truck</a>` : ''}
+  <div class="card"><h3 style="margin-top:0">Drop a pin here</h3>
+    <div class="grid3">${PIN_TYPES.map(t => `<button data-pin="${t}">${t}</button>`).join('')}</div>
+    ${S.pins.length ? `<div class="list" style="margin-top:12px">${S.pins.slice().reverse().map(p => `<a href="#go-${p.id}"><span>${esc(p.label)}<br><span class="mute">${fmtTime(p.t)} · ${fmtDate(p.t)}</span></span><span>Go ›</span></a>`).join('')}</div>
+    <button class="sm danger" style="margin-top:10px" data-clearpins>Clear all pins</button>` : '<p class="mute" style="margin-top:10px">Pin your truck before you walk away from it.</p>'}
+  </div>
+  <div class="card"><h3 style="margin-top:0">Light today</h3>
+    ${sun ? `<div class="grid2">
+      <div><div class="mute">First light</div><div class="stat">${sun.dawn ? fmtTime(sun.dawn) : '–'}</div></div>
+      <div><div class="mute">Last light</div><div class="stat">${sun.dusk ? fmtTime(sun.dusk) : '–'}</div></div>
+      <div><div class="mute">Sunrise</div><div class="stat" style="font-size:24px">${sun.rise ? fmtTime(sun.rise) : '–'}</div></div>
+      <div><div class="mute">Sunset</div><div class="stat" style="font-size:24px">${sun.set ? fmtTime(sun.set) : '–'}</div></div></div>
+      <p class="mute" style="margin-top:8px">For ${S.lastLoc.lat.toFixed(3)}, ${S.lastLoc.lon.toFixed(3)}, as of ${fmtTime(S.lastLoc.t)}. Legal shooting hours come from the booklet. Never shoot when you can't clearly identify your target and what is beyond it.</p>` : '<p class="mute">Get your location once and the times work offline after that.</p>'}
+    <button class="sm" data-locate>Update my location</button>
+  </div>
+  <div class="card"><h3 style="margin-top:0">Quick cards</h3><div class="grid2">${FIELD_CARDS.map(c => `<a class="btn" href="#fc-${c.id}">${esc(c.title)}</a>`).join('')}</div></div>
+  <button class="big" data-theme-toggle>${S.theme === 'red' ? 'Leave red night mode' : 'Red night mode'}</button>`;
+};
+
+let goId = null, watchId = null, here = null;
+V.go = id => {
+  const p = S.pins.find(x => x.id === id); if (!p) return V.field();
+  goId = id;
+  if (watchId == null && navigator.geolocation) watchId = navigator.geolocation.watchPosition(pos => {
+    here = { lat: pos.coords.latitude, lon: pos.coords.longitude, acc: Math.round(pos.coords.accuracy) };
+    S.lastLoc = { ...here, t: Date.now() }; drawGo();
+  }, () => { const s = $('#goStatus'); if (s) s.textContent = 'Waiting for GPS. Step into the open.'; }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  setTimeout(drawGo);
+  return `<a href="#field" class="mute">‹ Field</a><h2>To: ${esc(p.label)}</h2>
+  <div class="card" style="text-align:center">
+    <svg class="arrow" id="goArrow" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-width="3" opacity=".3"/><path d="M50 8 L70 62 L50 52 L30 62 Z" fill="var(--orange)"/></svg>
+    <div class="stat" id="goDist" style="font-size:44px">–</div>
+    <div id="goBear" style="font-size:20px;font-weight:700"></div>
+    <p class="mute" id="goStatus">Getting GPS…</p>
+    ${compassOn ? '' : '<button class="sm" data-compass>Turn on compass arrow</button>'}
+  </div>
+  <p class="mute">The bearing is true north. Your baseplate compass points to magnetic north, which is about 10° east of true north in Arizona. Without the compass arrow, face the bearing with your compass and walk to a landmark on that line.</p>
+  <button class="sm danger" data-delpin="${p.id}">Delete this pin</button>`;
+};
+function drawGo() {
+  const p = S.pins.find(x => x.id === goId), d = $('#goDist'); if (!p || !d) return;
+  if (!here) return;
+  const m = dist(here, p), b = bearing(here, p);
+  d.textContent = fmtDist(m);
+  $('#goBear').textContent = `Bearing ${Math.round(b)}° ${card8(b)}`;
+  $('#goStatus').textContent = `GPS accurate to about ${Math.round(here.acc * 1.0936)} yd${compassOn && heading == null ? '. Move the phone in a figure 8 to wake the compass.' : ''}`;
+  const rot = heading == null ? b : b - heading;
+  $('#goArrow').style.transform = `rotate(${rot}deg)`;
+}
+
+V.log = () => {
+  const h = active();
+  const meatLbs = S.meat.reduce((a, m) => a + (Number(m.lbs) || 0), 0), meals = S.meat.reduce((a, m) => a + (m.meals?.length || 0), 0);
+  const taken = S.meat.reduce((a, m) => a + (Number(m.count) || 0), 0);
+  return `<h2>Log</h2>
+  ${h ? huntActiveCard(h) : `<div class="card"><h3 style="margin-top:0">Start a hunt</h3>
+    <label for="hPlace">Where</label><input id="hPlace" placeholder="Area or wash name">
+    <label for="hSp">Hunting for</label><select id="hSp"><option value="both">Cottontail and quail</option><option value="cottontail">Cottontail</option><option value="quail">Quail</option></select>
+    <label for="hGun">Carrying</label><select id="hGun"><option>12 gauge</option><option>.22 takedown</option><option>12 gauge and .22</option><option>Bow</option></select>
+    <label for="hWx">Weather and wind</label><input id="hWx" placeholder="Clear, 38°F, light wind from the east">
+    <button class="big pri" style="margin-top:14px" data-starthunt>Start hunt</button></div>`}
+  <div class="card"><h3 style="margin-top:0">Meat log</h3>
+    <div class="grid3"><div><div class="stat">${taken}</div><div class="mute">animals</div></div><div><div class="stat">${meatLbs.toFixed(1)}</div><div class="mute">lb of meat</div></div><div><div class="stat">${meals}</div><div class="mute">meals</div></div></div>
+    <div class="list" style="margin-top:10px">${S.meat.slice().reverse().map(m => `<a href="#meat-${m.id}"><span>${m.count} ${esc(SPECIES[m.sp] || m.sp)}<br><span class="mute">${fmtDate(m.t)}${m.lbs ? ` · ${m.lbs} lb` : ' · add weight'}</span></span><span>›</span></a>`).join('') || '<p class="mute">Every harvest you log lands here, so you can track the meat and the meals you make from it.</p>'}</div>
+  </div>
+  <h3>Past hunts</h3>
+  <div class="card list">${S.hunts.filter(x => x.id !== S.active).slice().reverse().map(x => { const c = harvestCounts(x); const tot = Object.values(c).reduce((a, b) => a + b, 0);
+    return `<a href="#hunt-${x.id}"><span>${esc(x.place || 'Hunt')}<br><span class="mute">${fmtDate(x.start)} · ${x.events.length} entries · ${tot} taken</span></span><span>›</span></a>`; }).join('') || '<p class="mute">No hunts logged yet.</p>'}</div>`;
+};
+function huntActiveCard(h) {
+  const sps = h.sp === 'both' ? ['cottontail', 'quail'] : [h.sp];
+  return `<div class="card hero"><div class="mute">Hunting since ${fmtTime(h.start)}</div><div class="big" style="font-size:28px">${esc(h.place || 'Hunt')}</div></div>
+  <div class="card"><h3 style="margin-top:0">Bag today</h3>
+    ${sps.map(sp => { const n = takenToday(sp), lim = BAG[sp];
+      return `<div class="row" style="justify-content:space-between;margin:8px 0"><span><b>${SPECIES[sp]}</b><br><span class="mute">${n} of ${lim} today</span></span>
+      <span class="row"><button class="sm" data-unharvest="${sp}" aria-label="Remove one ${SPECIES[sp]}">−</button><button class="pri" data-harvest="${sp}">+1 ${SPECIES[sp]}</button></span></div>
+      <div class="bar"><i style="width:${Math.min(100, n / lim * 100)}%;${n >= lim ? 'background:var(--bad)' : ''}"></i></div>${n >= lim ? '<p style="color:var(--bad);font-weight:700;margin-top:6px">Daily bag reached. Unload for this species.</p>' : ''}`; }).join('')}
+  </div>
+  <div class="grid2" style="margin-bottom:14px">${['saw', 'sign', 'hit', 'miss', 'lost', 'note'].map(t => `<button class="big" data-ev="${t}">${EVT[t]}</button>`).join('')}</div>
+  <div class="card"><h3 style="margin-top:0">This hunt</h3>${evList(h)}</div>
+  <button class="big pri" data-endhunt>End hunt</button><p></p>`;
+}
+const evList = h => h.events.slice().reverse().map(e => `<div class="ev"><span><b>${EVT[e.type]}${e.sp ? ': ' + SPECIES[e.sp] : ''}</b>${e.note ? `<br>${esc(e.note)}` : ''}</span><span class="mute">${fmtTime(e.t)}${e.lat ? '<br>📍' : ''}</span></div>`).join('') || '<p class="mute">Tap a button above when something happens. Each entry saves the time and place.</p>';
+
+V.hunt = id => {
+  const h = S.hunts.find(x => x.id === id); if (!h) return V.log();
+  return `<a href="#log" class="mute">‹ Log</a><h2>${esc(h.place || 'Hunt')}</h2>
+  <p class="mute">${fmtDate(h.start)}, ${fmtTime(h.start)} to ${h.end ? fmtTime(h.end) : '…'} · ${esc(h.gun)} · ${esc(h.wx)}</p>
+  <div class="card"><label for="hNotes" style="margin-top:0">What worked, what didn't, and what to do next time</label><textarea id="hNotes" data-huntnotes="${h.id}">${esc(h.notes)}</textarea></div>
+  <div class="card">${evList(h)}</div>
+  <button class="sm danger" data-delhunt="${h.id}">Delete this hunt</button>`;
+};
+V.meat = id => {
+  const m = S.meat.find(x => x.id === id); if (!m) return V.log();
+  return `<a href="#log" class="mute">‹ Log</a><h2>${m.count} ${esc(SPECIES[m.sp] || m.sp)}</h2><p class="mute">${fmtDate(m.t)}</p>
+  <div class="card">
+    <label for="mLbs" style="margin-top:0">Cleaned meat weight (lb)</label><input id="mLbs" inputmode="decimal" data-meat="${m.id}" data-f="lbs" value="${esc(m.lbs)}">
+    <label for="mCuts">Cuts and how you stored it</label><textarea id="mCuts" data-meat="${m.id}" data-f="cuts" placeholder="2 whole rabbits, vacuum sealed, freezer">${esc(m.cuts)}</textarea>
+  </div>
+  <div class="card"><h3 style="margin-top:0">Meals made</h3>
+    ${(m.meals || []).map((x, i) => `<div class="ev"><span>${esc(x.dish)}<br><span class="mute">${esc(x.date)}</span></span><button class="sm" data-delmeal="${i}" data-m="${m.id}">Remove</button></div>`).join('') || '<p class="mute">No meals yet.</p>'}
+    <label for="mealDish">Dish</label><input id="mealDish" placeholder="Braised rabbit with green chile">
+    <label for="mealDate">Date</label><input id="mealDate" type="date" value="${localDate()}">
+    <button class="pri" style="margin-top:10px;width:100%" data-addmeal="${m.id}">Add meal</button>
+  </div>
+  <button class="sm danger" data-delmeat="${m.id}">Delete this entry</button>`;
+};
+
+const TRIP = [['who', 'Who is going', 'Me, plus partner name'], ['where', 'Where you will hunt', 'BLM land north of the wash, GMU 37B'], ['park', 'Where you park', 'Road and mile marker, or coordinates'],
+  ['vehicle', 'Vehicle', 'Grey Tacoma, AZ plate'], ['start', 'Leaving at', '5:30 AM'], ['back', 'Back by', '1 PM'], ['alarm', 'Call for help if no word by', '4 PM: call 911 and the county sheriff'], ['contact', 'Your contact', 'Name and phone'], ['notes', 'Notes', 'Carrying water, first aid kit, whistle']];
+const tripText = () => { const t = S.trip;
+  return `HUNT TRIP PLAN (${fmtDate(Date.now())})\n` + TRIP.filter(([k]) => k !== 'contact').map(([k, l]) => `${l}: ${t[k] || '-'}`).join('\n') + `\nIf I don't check in by the time above, call 911 and give them this plan.`; };
+V.kit = () => `<h2>Kit</h2>
+  <h3>Trip plan</h3>
+  <div class="card">${TRIP.map(([k, l, ph]) => `<label for="trip-${k}">${l}</label><input id="trip-${k}" data-trip="${k}" value="${esc(S.trip[k])}" placeholder="${esc(ph)}">`).join('')}
+    <button class="sm" style="margin-top:10px" data-trippark>Use the truck pin for parking</button>
+    <div class="grid2" style="margin-top:12px"><button class="pri" data-tripshare>Send plan</button><button data-tripback>Send "I'm back"</button></div>
+    <p class="mute" style="margin-top:8px">This opens your phone's share sheet so you can text it. It only sends when you have signal.</p></div>
+  ${CHECKLISTS.map(c => { const st = S.checks[c.id] ||= {}; const n = Object.values(st).filter(Boolean).length;
+    return `<h3>${esc(c.name)}</h3><div class="card"><div class="row" style="justify-content:space-between"><span class="mute">${n} of ${c.items.length} ready</span><button class="sm" data-reset="${c.id}">Reset</button></div>${checklist(c.id, c.items, st)}</div>`; }).join('')}
+  <h3>Settings</h3>
+  <div class="card"><label for="themeSel" style="margin-top:0">Look</label>
+    <select id="themeSel">${[['auto', 'Match my phone'], ['light', 'Light (bright sun)'], ['dark', 'Dark'], ['red', 'Red night mode']].map(([v, l]) => `<option value="${v}" ${S.theme === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <h3>Backup</h3>
+    <p class="mute">Everything is stored only on this phone. Make a backup now and then, and before you change phones.</p>
+    <div class="grid2"><button data-export>Save backup</button><button data-import>Restore backup</button></div>
+    <input type="file" id="impFile" accept=".json,application/json" hidden>
+    <h3>About</h3>
+    <p class="mute">HuntingCoach v1. Regulations checked ${REGS_CHECKED}. The current AZGFD booklet is always the final word. Works offline once you add it to your home screen.</p>
+  </div>`;
+
+// ---------- router ----------
+function render() {
+  const hash = (location.hash || '#home').slice(1);
+  const [, name, arg] = hash.match(/^([a-z]+)(?:-(.+))?$/) || [, 'home'];
+  if (name !== 'go' && watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; here = null; goId = null; }
+  const fn = V[name] || V.home;
+  view.innerHTML = fn(arg);
+  const tab = { home: 'home', learn: 'learn', lesson: 'learn', fc: 'learn', field: 'field', go: 'field', log: 'log', hunt: 'log', meat: 'log', kit: 'kit' }[name] || 'home';
+  document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab));
+}
+addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+
+// ---------- actions ----------
+function addEvent(type, extra = {}) {
+  const h = active(); if (!h) return;
+  const e = { id: uid(), t: Date.now(), type, ...extra };
+  h.events.push(e); save(); render();
+  getPos(10000).then(l => { e.lat = +l.lat.toFixed(6); e.lon = +l.lon.toFixed(6); e.acc = l.acc; save(); if (location.hash.startsWith('#log')) render(); }).catch(() => {});
+}
+function share(text) {
+  if (navigator.share) navigator.share({ text }).catch(() => {});
+  else navigator.clipboard?.writeText(text).then(() => toast('Copied. Paste it into a text.'), () => toast('Could not copy'));
+}
+
+document.addEventListener('click', async ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  const d = b.dataset;
+  if (d.quiz) { S.quiz[d.quiz][d.q] = +d.a; save(); render(); }
+  else if (d.learned) { S.lessons[d.learned] = !S.lessons[d.learned]; save(); render(); if (S.lessons[d.learned]) toast('Nice work'); }
+  else if (d.pin) {
+    toast('Getting GPS…');
+    try { const l = await getPos(); if (d.pin === 'Truck') S.pins = S.pins.filter(p => p.label !== 'Truck');
+      S.pins.push({ id: uid(), label: d.pin, lat: l.lat, lon: l.lon, acc: l.acc, t: Date.now() }); save(); render(); toast(`${d.pin} pinned (±${Math.round(l.acc * 1.0936)} yd)`); }
+    catch (e) { toast(e.message); }
+  }
+  else if ('clearpins' in d) { if (b.dataset.armed) { S.pins = []; save(); render(); } else { b.dataset.armed = 1; b.textContent = 'Tap again to clear all pins'; } }
+  else if (d.delpin) { if (b.dataset.armed) { S.pins = S.pins.filter(p => p.id !== d.delpin); save(); location.hash = '#field'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete'; } }
+  else if ('locate' in d) { toast('Getting GPS…'); try { await getPos(); render(); toast('Location updated'); } catch (e) { toast(e.message); } }
+  else if ('compass' in d) startCompass();
+  else if ('themeToggle' in d) { S.theme = S.theme === 'red' ? 'auto' : 'red'; save(); applyTheme(); render(); }
+  else if ('starthunt' in d) {
+    const h = { id: uid(), start: Date.now(), place: $('#hPlace').value.trim(), sp: $('#hSp').value, gun: $('#hGun').value, wx: $('#hWx').value.trim(), notes: '', events: [] };
+    S.hunts.push(h); S.active = h.id; save(); render(); toast('Hunt started. Be safe.');
+  }
+  else if (d.ev) {
+    if (d.ev === 'note' || d.ev === 'sign' || d.ev === 'saw') {
+      const box = document.createElement('div'); box.className = 'card';
+      box.innerHTML = `<label for="evNote" style="margin-top:0">${EVT[d.ev]}: details (optional)</label><input id="evNote" placeholder="${d.ev === 'saw' ? 'Covey of 12 flushed north' : d.ev === 'sign' ? 'Fresh droppings under mesquite' : 'Note'}"><div class="grid2" style="margin-top:10px"><button class="pri" data-evsave="${d.ev}">Save</button><button data-evcancel>Cancel</button></div>`;
+      b.closest('.grid2').after(box); $('#evNote').focus();
+    } else addEvent(d.ev);
+  }
+  else if (d.evsave) addEvent(d.evsave, { note: $('#evNote').value.trim() });
+  else if ('evcancel' in d) render();
+  else if (d.harvest) { addEvent('harvest', { sp: d.harvest }); const n = takenToday(d.harvest); if (n >= BAG[d.harvest]) toast('Daily bag reached'); }
+  else if (d.unharvest) { const h = active(); const i = h.events.map(e => e.type === 'harvest' && e.sp === d.unharvest).lastIndexOf(true); if (i >= 0) { h.events.splice(i, 1); save(); render(); } }
+  else if ('endhunt' in d) {
+    if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = 'Tap again to end the hunt'; return; }
+    const h = active(); h.end = Date.now(); S.active = null;
+    for (const [sp, n] of Object.entries(harvestCounts(h))) S.meat.push({ id: uid(), huntId: h.id, t: h.end, sp, count: n, lbs: '', cuts: '', meals: [] });
+    save(); location.hash = '#hunt-' + h.id; toast('Hunt saved. Unload and check every gun.');
+  }
+  else if (d.delhunt) { if (b.dataset.armed) { S.hunts = S.hunts.filter(h => h.id !== d.delhunt); save(); location.hash = '#log'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete. The meat log stays.'; } }
+  else if (d.addmeal) { const m = S.meat.find(x => x.id === d.addmeal), dish = $('#mealDish').value.trim(); if (!dish) return toast('Name the dish'); (m.meals ||= []).push({ dish, date: $('#mealDate').value }); save(); render(); toast('Meal logged'); }
+  else if (d.delmeal) { const m = S.meat.find(x => x.id === d.m); m.meals.splice(+d.delmeal, 1); save(); render(); }
+  else if (d.delmeat) { if (b.dataset.armed) { S.meat = S.meat.filter(m => m.id !== d.delmeat); save(); location.hash = '#log'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete'; } }
+  else if (d.reset) { S.checks[d.reset] = {}; save(); render(); }
+  else if ('trippark' in d) { const t = S.pins.find(p => p.label === 'Truck'); if (!t) return toast('Pin the truck first in the Field tab'); S.trip.park = `${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}`; save(); render(); }
+  else if ('tripshare' in d) share(tripText());
+  else if ('tripback' in d) share(`I'm back at the truck and safe. (${fmtTime(Date.now())})`);
+  else if ('export' in d) {
+    const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' }), name = `huntingcoach-backup-${localDate()}.json`;
+    const file = new File([blob], name, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file], title: name }).catch(() => {});
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+  }
+  else if ('import' in d) $('#impFile').click();
+});
+document.addEventListener('change', ev => {
+  const t = ev.target;
+  if (t.dataset.chk) {
+    const id = t.dataset.chk, i = +t.dataset.i;
+    if (id === 'homework') S.homework[i] = t.checked;
+    else if (id.startsWith('gate-')) { const k = `${id.slice(5)}-${i}`; if (t.checked) S.gates[k] = localDate(); else delete S.gates[k]; }
+    else (S.checks[id] ||= {})[i] = t.checked;
+    save(); render();
+  } else if (t.id === 'themeSel') { S.theme = t.value; save(); applyTheme(); }
+  else if (t.id === 'impFile' && t.files[0]) {
+    t.files[0].text().then(txt => { const o = JSON.parse(txt); if (!o || !Array.isArray(o.hunts)) throw 0; S = Object.assign(blank(), o); save(); applyTheme(); render(); toast('Backup restored'); })
+      .catch(() => toast('That file is not a HuntingCoach backup'));
+  }
+});
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.dataset.trip) { S.trip[t.dataset.trip] = t.value; save(); }
+  else if (t.dataset.huntnotes) { S.hunts.find(h => h.id === t.dataset.huntnotes).notes = t.value; save(); }
+  else if (t.dataset.meat) { S.meat.find(m => m.id === t.dataset.meat)[t.dataset.f] = t.value; save(); }
+});
+
+// ---------- SOS ----------
+let sosWatch = null, whistleOn = false, whistleT = null, strobeT = null, ac = null;
+function sosRender(loc, err) {
+  const el = $('#sos');
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><b style="font-size:22px">Emergency</b><button class="sm" data-sosclose>Close</button></div>
+  <div class="card" style="margin-top:12px"><div style="color:#aaa">Your position${loc ? ` (±${Math.round(loc.acc * 1.0936)} yd)` : ''}</div>
+    ${loc ? `<div class="coord">${loc.lat.toFixed(5)}<br>${loc.lon.toFixed(5)}</div><div style="font-size:20px;margin-top:6px">${dms(loc.lat, 'N', 'S')}<br>${dms(loc.lon, 'E', 'W')}</div>` : `<div style="font-size:22px">${esc(err || 'Getting GPS…')}</div>`}
+    ${loc ? '<button class="sm" style="margin-top:10px" data-copyloc>Copy position</button>' : ''}</div>
+  <a class="btn pri big" href="tel:911" style="width:100%;margin-bottom:6px;background:#c62828;border-color:#c62828;color:#fff">Call 911</a>
+  <p style="color:#aaa;margin:0 0 12px;font-size:15px">With no signal, a 911 text sometimes gets through when a call won't. Read the numbers above to the dispatcher.</p>
+  <div class="grid2"><button class="big" data-whistle>${whistleOn ? 'Stop whistle' : 'Whistle'}</button><button class="big" data-strobe>Strobe light</button></div>
+  ${FIELD_CARDS.filter(c => ['stop', 'bleed', 'snake', 'heat', 'cold'].includes(c.id)).map(c => `<div class="card" style="margin-top:12px"><b style="font-size:19px">${esc(c.title)}</b><ol style="padding-left:22px;font-size:18px">${c.items.map(i => `<li>${esc(i)}</li>`).join('')}</ol></div>`).join('')}`;
+}
+let sosLoc = null;
+function openSOS() {
+  $('#sos').classList.add('open'); sosLoc = S.lastLoc; sosRender(sosLoc, null);
+  if (navigator.geolocation) sosWatch = navigator.geolocation.watchPosition(p => {
+    sosLoc = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, t: Date.now() }; S.lastLoc = sosLoc; save(); sosRender(sosLoc);
+  }, e => sosRender(sosLoc, e.code === 1 ? 'Location permission is off.' : 'No GPS fix. Step into the open.'), { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+}
+function closeSOS() { $('#sos').classList.remove('open'); if (sosWatch != null) navigator.geolocation.clearWatch(sosWatch); sosWatch = null; stopWhistle(); }
+function blast() {
+  ac ||= new (window.AudioContext || window.webkitAudioContext)();
+  ac.resume?.();
+  [0, 1.4, 2.8].forEach(s => { const o = ac.createOscillator(), g = ac.createGain(); o.type = 'square'; o.frequency.value = 3150;
+    g.gain.value = .9; o.connect(g).connect(ac.destination); o.start(ac.currentTime + s); o.stop(ac.currentTime + s + 1); });
+}
+function stopWhistle() { whistleOn = false; clearInterval(whistleT); }
+$('#sosBtn').addEventListener('click', openSOS);
+$('#sos').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if ('sosclose' in b.dataset) closeSOS();
+  else if ('whistle' in b.dataset) { if (whistleOn) stopWhistle(); else { whistleOn = true; blast(); whistleT = setInterval(blast, 7000); } sosRender(sosLoc); }
+  else if ('strobe' in b.dataset) {
+    const s = $('#strobe'); s.style.display = 'block'; let on = false;
+    strobeT = setInterval(() => { on = !on; s.style.background = on ? '#fff' : '#000'; }, 250);
+    toast('Tap the screen to stop');
+  }
+  else if ('copyloc' in b.dataset && sosLoc) navigator.clipboard?.writeText(`${sosLoc.lat.toFixed(5)}, ${sosLoc.lon.toFixed(5)}`).then(() => toast('Copied'));
+});
+$('#strobe').addEventListener('click', () => { clearInterval(strobeT); $('#strobe').style.display = 'none'; });
+
+// ---------- boot ----------
+render();
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').then(r => {
+    r.addEventListener('updatefound', () => { const w = r.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('Update ready. Close and reopen the app.'); }); });
+  }).catch(() => {});
+}
+}
