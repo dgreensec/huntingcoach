@@ -12,11 +12,13 @@ const fmtDate = t => new Date(t).toLocaleDateString([], { weekday: 'short', mont
 const SPECIES = { cottontail: 'Cottontail', quail: 'Quail', other: 'Other' };
 
 // ---------- state ----------
-const blank = () => ({ theme: 'auto', lessons: {}, quiz: {}, gates: {}, checks: {}, homework: {}, pins: [], spots: [], trip: {}, hunts: [], active: null, meat: [], lastLoc: null });
+const blank = () => ({ theme: 'auto', lessons: {}, quiz: {}, gates: {}, checks: {}, homework: {}, pins: [], spots: [], routes: [], seeded: {}, mapLayer: 'topo', trip: {}, hunts: [], active: null, meat: [], lastLoc: null });
 let S;
 try { S = Object.assign(blank(), JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) { S = blank(); }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Could not save on this phone'); } };
 try { navigator.storage?.persist?.(); } catch (e) {}
+S.routes ||= []; S.seeded ||= {};
+if (!S.seeded.raggedtop) { S.routes.push(JSON.parse(JSON.stringify(ROUTE_DRAFTS[0]))); S.seeded.raggedtop = 1; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} }
 
 function toast(msg) {
   const t = $('#toast'); t.textContent = msg; t.style.display = 'block';
@@ -151,6 +153,7 @@ V.home = () => {
     <div><div class="mute">First light</div><div class="stat">${sun.dawn ? fmtTime(sun.dawn) : '–'}</div></div>
     <div><div class="mute">Last light</div><div class="stat">${sun.dusk ? fmtTime(sun.dusk) : '–'}</div></div></div>
     <p class="mute" style="margin-top:8px">Sunrise ${sun.rise ? fmtTime(sun.rise) : '–'}, sunset ${sun.set ? fmtTime(sun.set) : '–'}, at your last saved location.</p></div>` : ''}
+  ${S.routes[0] ? (() => { const r = S.routes[S.routes.length - 1], t = routeTimes(r); return `<a class="card" href="#route-${r.id}" style="display:block;text-decoration:none;color:inherit"><div class="mute">Next walk</div><b style="font-size:20px">${esc(r.name)}</b><div class="mute">${fmtMi(routeLen(r))}${t && t.sun.dawn ? ` · start at first light ${fmtTime(t.sun.dawn)}, back around ${fmtTime(t.back)}` : ''}</div></a>`; })() : ''}
   ${nextLesson ? `<a class="card" href="#lesson-${nextLesson.id}" style="display:block;text-decoration:none;color:inherit"><div class="mute">Your next lesson</div><b style="font-size:20px">${esc(nextLesson.title)}</b><div class="mute">${nextLesson.mins} minutes</div></a>` : ''}
   <div class="card"><h3 style="margin-top:0">Homework</h3>${checklist('homework', HOMEWORK, S.homework)}</div>`;
 };
@@ -258,6 +261,148 @@ async function landCheck() {
   } catch (e) { out.innerHTML = html + '<p class="mute">No signal, so I could only check the Ironwood boundary. Try again when you have service.</p>'; }
 }
 
+// ---------- routes ----------
+let map = null, post = null;
+const xy = (o, p) => [(p[1] - o[1]) * 111320 * Math.cos(o[0] * R), (p[0] - o[0]) * 110540];
+const segs = r => { const pts = r.pts.slice(); if (r.loop && pts.length > 2) pts.push(pts[0]); return pts; };
+const routeLen = r => { const p = segs(r); let m = 0; for (let i = 1; i < p.length; i++) m += dist({ lat: p[i - 1][0], lon: p[i - 1][1] }, { lat: p[i][0], lon: p[i][1] }); return m; };
+function along(r, here) {
+  const p = segs(r); let best = { off: Infinity, at: 0 }, acc = 0;
+  for (let i = 1; i < p.length; i++) {
+    const a = [0, 0], b = xy(p[i - 1], p[i]), h = xy(p[i - 1], [here.lat, here.lon]);
+    const L2 = b[0] ** 2 + b[1] ** 2, t = L2 ? Math.max(0, Math.min(1, (h[0] * b[0] + h[1] * b[1]) / L2)) : 0;
+    const off = Math.hypot(h[0] - t * b[0], h[1] - t * b[1]), len = Math.sqrt(L2);
+    if (off < best.off) best = { off, at: acc + t * len };
+    acc += len;
+  }
+  return { ...best, total: acc };
+}
+const fmtMi = m => `${(m / 1609.34).toFixed(2)} mi`;
+const fmtDur = h => { const m = Math.round(h * 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+function routeTimes(r) {
+  if (!r.pts.length) return null;
+  const d = r.date ? parseD(r.date) : new Date(Date.now() + 864e5);
+  const sun = sunDay({ lat: r.pts[0][0], lon: r.pts[0][1] }, d), hrs = routeLen(r) / 1609.34 / (r.pace || 1.5);
+  return { d, sun, hrs, back: sun.dawn ? sun.dawn + hrs * 36e5 : null };
+}
+function routeStats(r) {
+  const t = routeTimes(r);
+  return `<div class="grid3"><div><div class="stat" style="font-size:26px">${fmtMi(routeLen(r))}</div><div class="mute">distance</div></div>
+    <div><div class="stat" style="font-size:26px">${t ? fmtDur(t.hrs) : '–'}</div><div class="mute">at ${r.pace || 1.5} mph</div></div>
+    <div><div class="stat" style="font-size:26px">${r.pts.length}</div><div class="mute">points</div></div></div>
+    ${t && t.sun.dawn ? `<p style="margin-top:10px">${fmtDate(t.d.getTime())}: first light <b>${fmtTime(t.sun.dawn)}</b>, sunrise ${fmtTime(t.sun.rise)}. Start walking at first light and you're back at the truck around <b>${fmtTime(t.back)}</b>.</p>` : ''}`;
+}
+function baseLayers() {
+  const mk = k => L.tileLayer(TILE_LAYERS[k].url, { maxNativeZoom: 16, maxZoom: 18, attribution: 'USGS The National Map' });
+  return { topo: mk('topo'), sat: mk('sat') };
+}
+function makeMap(el, center, zoom) {
+  if (map) { map.remove(); map = null; }
+  map = L.map(el, { zoomControl: true, attributionControl: true }).setView(center, zoom);
+  const layers = baseLayers(); layers[S.mapLayer === 'sat' ? 'sat' : 'topo'].addTo(map);
+  map._hc = layers; map.attributionControl.setPrefix('Leaflet');
+  return map;
+}
+function setLayer(k) { if (!map) return; const l = map._hc; map.removeLayer(l.topo); map.removeLayer(l.sat); l[k].addTo(map); S.mapLayer = k; save(); }
+const routeStyle = { color: '#f26a1b', weight: 5, opacity: .95 };
+const dot = (ll, color, r = 7) => L.circleMarker(ll, { radius: r, color: '#1c1a17', weight: 2, fillColor: color, fillOpacity: 1 });
+function drawRoute(r, layerGroup) {
+  layerGroup.clearLayers();
+  if (!r.pts.length) return;
+  L.polyline(segs(r), routeStyle).addTo(layerGroup);
+  dot(r.pts[0], '#2f7d32', 9).bindTooltip('Start').addTo(layerGroup);
+  if (!r.loop && r.pts.length > 1) dot(r.pts[r.pts.length - 1], '#c62828', 8).bindTooltip('End').addTo(layerGroup);
+  r.pts.slice(1).forEach(p => L.circleMarker(p, { radius: 3, color: '#fff', weight: 1, fillColor: '#f26a1b', fillOpacity: 1 }).addTo(layerGroup));
+}
+function extras(group) {
+  const t = S.pins.find(p => p.label === 'Truck'); if (t) dot([t.lat, t.lon], '#ffffff', 7).bindTooltip('Truck').addTo(group);
+  L.polygon(IRONWOOD.map(([lo, la]) => [la, lo]), { color: '#c62828', weight: 1.5, fill: false, dashArray: '6 6', interactive: false }).addTo(group);
+}
+
+// offline tiles
+function tilesFor(bounds, z0 = 11, z1 = 16) {
+  const out = [];
+  const tx = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
+  const ty = (lat, z) => { const r = lat * R; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
+  for (let z = z0; z <= z1; z++) {
+    const x0 = tx(bounds.w, z), x1 = tx(bounds.e, z), y0 = ty(bounds.n, z), y1 = ty(bounds.s, z);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (const k of ['topo', 'sat']) out.push(TILE_LAYERS[k].url.replace('{z}', z).replace('{y}', y).replace('{x}', x));
+  }
+  return out;
+}
+async function saveOffline(r, btn) {
+  if (!('caches' in window)) return toast('This browser cannot save maps');
+  const la = r.pts.map(p => p[0]), lo = r.pts.map(p => p[1]), pad = 0.012;
+  const urls = tilesFor({ n: Math.max(...la) + pad, s: Math.min(...la) - pad, w: Math.min(...lo) - pad, e: Math.max(...lo) + pad });
+  const c = await caches.open('hc-tiles'); let done = 0, fail = 0;
+  const work = urls.slice(), run = async () => { while (work.length) { const u = work.pop();
+    try { if (!(await c.match(u))) { let res; try { res = await fetch(u, { mode: 'cors' }); } catch (e) { res = await fetch(u, { mode: 'no-cors' }); } if (res.ok || res.type === 'opaque') await c.put(u, res); else fail++; } } catch (e) { fail++; }
+    done++; btn.textContent = `Saving map… ${Math.round(done / urls.length * 100)}%`; } };
+  await Promise.all([run(), run(), run(), run(), run(), run()]);
+  r.offline = Date.now(); save();
+  btn.textContent = fail ? `Saved, but ${fail} of ${urls.length} pieces failed. Try again with better signal.` : `Map saved for offline (${urls.length} pieces)`;
+}
+
+V.routes = () => `<a href="#field" class="mute">‹ Field</a><h2>Routes</h2>
+  <div class="card list">${S.routes.map(r => `<a href="#route-${r.id}"><span>${esc(r.name)}<br><span class="mute">${fmtMi(routeLen(r))}${r.loop ? ' loop' : ''}${r.offline ? ' · saved offline' : ''}</span></span><span>›</span></a>`).join('') || '<p class="mute">No routes yet.</p>'}</div>
+  <button class="big pri" data-newroute>Plan a new route</button>`;
+
+V.route = id => {
+  const r = S.routes.find(x => x.id === id); if (!r) return V.routes();
+  post = () => {
+    const c = r.pts.length ? r.pts[0] : S.lastLoc ? [S.lastLoc.lat, S.lastLoc.lon] : [32.4367, -111.2254];
+    makeMap($('#map'), c, r.pts.length ? 15 : 13);
+    const g = L.layerGroup().addTo(map), x = L.layerGroup().addTo(map); extras(x); drawRoute(r, g);
+    if (r.pts.length > 1) map.fitBounds(L.latLngBounds(segs(r)), { padding: [30, 30] });
+    map.on('click', e => { if (!S.editing) return; r.pts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); save(); drawRoute(r, g); $('#rStats').innerHTML = routeStats(r); });
+    map._route = g;
+  };
+  return `<a href="#routes" class="mute">‹ Routes</a>
+  <input id="rName" data-route="${r.id}" data-f="name" value="${esc(r.name)}" style="font-size:20px;font-weight:700;margin:6px 0 10px">
+  <div class="grid2" style="grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px"><button class="sm ${S.editing ? 'pri' : ''}" data-edit>${S.editing ? 'Drawing…' : 'Draw'}</button><button class="sm" data-undo>Undo</button><button class="sm" data-loop>${r.loop ? 'Loop ✓' : 'Make loop'}</button><button class="sm" data-layer>${S.mapLayer === 'sat' ? 'Topo' : 'Satellite'}</button></div>
+  <div id="map" style="height:58vh;border-radius:12px;border:1px solid var(--line)"></div>
+  <p class="mute" style="margin-top:6px">Tap Draw, then tap the map to add points. Orange is your route, green is the start. The dashed red line is the Ironwood Forest NM boundary.</p>
+  <div class="card" id="rStats">${routeStats(r)}</div>
+  <div class="card">
+    <label for="rDate" style="margin-top:0">Walk date</label><input id="rDate" type="date" data-route="${r.id}" data-f="date" value="${esc(r.date || localDate(new Date(Date.now() + 864e5)))}">
+    <label for="rPace">Pace</label><select id="rPace" data-route="${r.id}" data-f="pace">${[[1, 'Slow hunt, 1 mph'], [1.5, 'Scouting, 1.5 mph'], [2.5, 'Hiking, 2.5 mph']].map(([v, l]) => `<option value="${v}" ${(+r.pace || 1.5) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <label for="rNotes">Notes</label><textarea id="rNotes" data-route="${r.id}" data-f="notes">${esc(r.notes)}</textarea>
+  </div>
+  <button class="big pri" data-walk="${r.id}" style="margin-bottom:10px">Start walk</button>
+  <div class="grid2" style="margin-bottom:10px"><button data-offline="${r.id}">${r.offline ? 'Map saved offline ✓ (update)' : 'Save map for offline'}</button><button data-routetrip="${r.id}">Put in trip plan</button></div>
+  <button class="sm danger" data-delroute="${r.id}">Delete route</button>`;
+};
+
+let walkWatch = null;
+V.walk = id => {
+  const r = S.routes.find(x => x.id === id); if (!r) return V.routes();
+  post = () => {
+    makeMap($('#map'), r.pts[0] || [32.44, -111.22], 15);
+    const g = L.layerGroup().addTo(map), x = L.layerGroup().addTo(map); extras(x); drawRoute(r, g);
+    if (r.pts.length > 1) map.fitBounds(L.latLngBounds(segs(r)), { padding: [30, 30] });
+    let me = null, follow = true;
+    map.on('dragstart', () => follow = false);
+    $('#wCenter').onclick = () => { follow = true; if (me) map.setView(me.getLatLng(), Math.max(map.getZoom(), 16)); };
+    walkWatch = navigator.geolocation?.watchPosition(p => {
+      const h = { lat: p.coords.latitude, lon: p.coords.longitude }; S.lastLoc = { ...h, acc: p.coords.accuracy, t: Date.now() };
+      if (!me) me = L.circleMarker([h.lat, h.lon], { radius: 9, color: '#fff', weight: 3, fillColor: '#1e88e5', fillOpacity: 1 }).addTo(map); else me.setLatLng([h.lat, h.lon]);
+      if (follow) map.panTo([h.lat, h.lon]);
+      const a = along(r, h), st = { lat: r.pts[0][0], lon: r.pts[0][1] }, bs = bearing(h, st);
+      $('#wLeft').textContent = fmtMi(Math.max(0, a.total - a.at));
+      $('#wBack').textContent = `${fmtDist(dist(h, st))} ${card8(bs)}`;
+      $('#wOff').textContent = a.off > 60 ? `${fmtDist(a.off)} off route` : 'On route';
+      $('#wOff').style.color = a.off > 60 ? 'var(--bad)' : 'var(--good)';
+    }, () => { $('#wOff').textContent = 'Waiting for GPS'; }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+  };
+  return `<a href="#route-${r.id}" class="mute">‹ ${esc(r.name)}</a>
+  <div class="grid3" style="margin:8px 0"><div><div class="stat" style="font-size:24px" id="wLeft">–</div><div class="mute">left on route</div></div>
+    <div><div class="stat" style="font-size:24px" id="wBack">–</div><div class="mute">straight to start</div></div>
+    <div><div class="stat" style="font-size:18px;line-height:1.3" id="wOff">Getting GPS…</div></div></div>
+  <div id="map" style="height:62vh;border-radius:12px;border:1px solid var(--line)"></div>
+  <div class="grid2" style="margin-top:10px"><button id="wCenter">Center on me</button><button data-layer>${S.mapLayer === 'sat' ? 'Topo' : 'Satellite'}</button></div>
+  <p class="mute" style="margin-top:8px">Map pieces you haven't saved offline won't show without signal, but your position and the route always work.</p>`;
+};
+
 const PIN_TYPES = ['Truck', 'Rabbit', 'Covey', 'Sign', 'Water', 'Other'];
 V.field = () => {
   const sun = S.lastLoc ? sunDay(S.lastLoc) : null;
@@ -269,7 +414,7 @@ V.field = () => {
     ${S.pins.length ? `<div class="list" style="margin-top:12px">${S.pins.slice().reverse().map(p => `<a href="#go-${p.id}"><span>${esc(p.label)}<br><span class="mute">${fmtTime(p.t)} · ${fmtDate(p.t)}</span></span><span>Go ›</span></a>`).join('')}</div>
     <button class="sm danger" style="margin-top:10px" data-clearpins>Clear all pins</button>` : '<p class="mute" style="margin-top:10px">Pin your truck before you walk away from it.</p>'}
   </div>
-  <a href="#shoot" class="btn big" style="width:100%;margin-bottom:14px">Target shooting spots</a>
+  <div class="grid2" style="margin-bottom:14px"><a href="#routes" class="btn big">Routes</a><a href="#shoot" class="btn big">Shooting spots</a></div>
   <div class="card"><h3 style="margin-top:0">Light today</h3>
     ${sun ? `<div class="grid2">
       <div><div class="mute">First light</div><div class="stat">${sun.dawn ? fmtTime(sun.dawn) : '–'}</div></div>
@@ -402,9 +547,14 @@ function render() {
   const hash = (location.hash || '#home').slice(1);
   const [, name, arg] = hash.match(/^([a-z]+)(?:-(.+))?$/) || [, 'home'];
   if (name !== 'go' && watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; here = null; goId = null; }
+  if (walkWatch != null && name !== 'walk') { navigator.geolocation.clearWatch(walkWatch); walkWatch = null; }
+  if (map && !['route', 'walk'].includes(name)) { map.remove(); map = null; }
+  if (name !== 'route') S.editing = false;
+  post = null;
   const fn = V[name] || V.home;
   view.innerHTML = fn(arg);
-  const tab = { home: 'home', learn: 'learn', lesson: 'learn', fc: 'learn', field: 'field', go: 'field', shoot: 'field', log: 'log', hunt: 'log', meat: 'log', kit: 'kit' }[name] || 'home';
+  if (post) { try { post(); } catch (e) { console.error(e); } }
+  const tab = { home: 'home', learn: 'learn', lesson: 'learn', fc: 'learn', field: 'field', go: 'field', shoot: 'field', routes: 'field', route: 'field', walk: 'field', log: 'log', hunt: 'log', meat: 'log', kit: 'kit' }[name] || 'home';
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === tab));
 }
 addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
@@ -437,6 +587,18 @@ document.addEventListener('click', async ev => {
   else if ('locate' in d) { toast('Getting GPS…'); try { await getPos(); render(); toast('Location updated'); } catch (e) { toast(e.message); } }
   else if ('compass' in d) startCompass();
   else if ('landcheck' in d) landCheck();
+  else if ('newroute' in d) { const r = { id: 'r' + uid(), name: 'New route', pts: [], loop: false, pace: 1.5, notes: '' }; S.routes.push(r); S.editing = true; save(); location.hash = '#route-' + r.id; }
+  else if ('edit' in d) { S.editing = !S.editing; b.classList.toggle('pri', S.editing); b.textContent = S.editing ? 'Drawing…' : 'Draw'; }
+  else if ('undo' in d || 'loop' in d) { const r = S.routes.find(x => location.hash === '#route-' + x.id); if (!r) return;
+    if ('undo' in d) r.pts.pop(); else { r.loop = !r.loop; b.textContent = r.loop ? 'Loop ✓' : 'Make loop'; }
+    save(); drawRoute(r, map._route); $('#rStats').innerHTML = routeStats(r); }
+  else if ('layer' in d) { setLayer(S.mapLayer === 'sat' ? 'topo' : 'sat'); b.textContent = S.mapLayer === 'sat' ? 'Topo' : 'Satellite'; }
+  else if (d.walk) location.hash = '#walk-' + d.walk;
+  else if (d.offline) { const r = S.routes.find(x => x.id === d.offline); if (r.pts.length) saveOffline(r, b); else toast('Draw the route first'); }
+  else if (d.routetrip) { const r = S.routes.find(x => x.id === d.routetrip), t = routeTimes(r);
+    S.trip.where = `${r.name} (${fmtMi(routeLen(r))}${r.loop ? ' loop' : ''})`; if (r.pts[0]) S.trip.park = `${r.pts[0][0].toFixed(5)}, ${r.pts[0][1].toFixed(5)}`;
+    if (t && t.back) S.trip.back = fmtTime(t.back + 36e5); save(); location.hash = '#kit'; toast('Trip plan filled in. Check it, then send.'); }
+  else if (d.delroute) { if (b.dataset.armed) { S.routes = S.routes.filter(x => x.id !== d.delroute); save(); location.hash = '#routes'; } else { b.dataset.armed = 1; b.textContent = 'Tap again to delete'; } }
   else if ('addspot' in d) {
     const name = $('#spName').value.trim() || 'My spot', txt = $('#spCoords').value.trim();
     let c = txt ? parseCoords(txt) : null;
@@ -502,6 +664,7 @@ document.addEventListener('input', ev => {
   const t = ev.target;
   if (t.dataset.trip) { S.trip[t.dataset.trip] = t.value; save(); }
   else if (t.dataset.huntnotes) { S.hunts.find(h => h.id === t.dataset.huntnotes).notes = t.value; save(); }
+  else if (t.dataset.route) { const r = S.routes.find(x => x.id === t.dataset.route); r[t.dataset.f] = t.dataset.f === 'pace' ? +t.value : t.value; save(); if (['date', 'pace'].includes(t.dataset.f)) $('#rStats').innerHTML = routeStats(r); }
   else if (t.dataset.meat) { S.meat.find(m => m.id === t.dataset.meat)[t.dataset.f] = t.value; save(); }
 });
 
