@@ -144,7 +144,7 @@ V.home = () => {
   </div>
   <div class="card">
     <h3 style="margin-top:0">Open now in Arizona</h3>
-    ${openSeasons().map(s => `<div class="ev"><span><b>${esc(s.name)}</b><br><span class="mute">${s.bag} a day, ${s.poss} in possession</span></span><span class="pill on">${daysLeft(s)} days left</span></div>`).join('') || '<p class="mute">Nothing in this list is open today.</p>'}
+    ${openSeasons().map(s => `<div class="ev"><span><b>${esc(s.name)}</b><br><span class="mute">${s.bag} a day, ${s.poss} in possession. ${esc(s.methods)}</span></span><span class="pill on">${daysLeft(s)} days left</span></div>`).join('') || '<p class="mute">Nothing in this list is open today.</p>'}
     <p class="mute" style="margin-top:8px">Checked ${REGS_CHECKED}. Always confirm in the current AZGFD booklet.</p>
   </div>
   ${sun ? `<div class="card"><h3 style="margin-top:0">Light today</h3><div class="grid2">
@@ -206,7 +206,7 @@ V.field = () => {
       <div><div class="mute">Last light</div><div class="stat">${sun.dusk ? fmtTime(sun.dusk) : '–'}</div></div>
       <div><div class="mute">Sunrise</div><div class="stat" style="font-size:24px">${sun.rise ? fmtTime(sun.rise) : '–'}</div></div>
       <div><div class="mute">Sunset</div><div class="stat" style="font-size:24px">${sun.set ? fmtTime(sun.set) : '–'}</div></div></div>
-      <p class="mute" style="margin-top:8px">For ${S.lastLoc.lat.toFixed(3)}, ${S.lastLoc.lon.toFixed(3)}, as of ${fmtTime(S.lastLoc.t)}. Legal shooting hours come from the booklet. Never shoot when you can't clearly identify your target and what is beyond it.</p>` : '<p class="mute">Get your location once and the times work offline after that.</p>'}
+      <p class="mute" style="margin-top:8px">For ${S.lastLoc.lat.toFixed(3)}, ${S.lastLoc.lon.toFixed(3)}, as of ${fmtTime(S.lastLoc.t)}. Arizona small game: daylight hours. The booklet's rule of thumb: if you can see well enough to shoot safely, you are legal. Never shoot unless you can clearly identify your target and what is beyond it.</p>` : '<p class="mute">Get your location once and the times work offline after that.</p>'}
     <button class="sm" data-locate>Update my location</button>
   </div>
   <div class="card"><h3 style="margin-top:0">Quick cards</h3><div class="grid2">${FIELD_CARDS.map(c => `<a class="btn" href="#fc-${c.id}">${esc(c.title)}</a>`).join('')}</div></div>

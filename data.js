@@ -1,9 +1,9 @@
 // HuntingCoach content. Regulations are for Arizona 2026-27; always verify in the current AZGFD booklet.
-const REGS_CHECKED = '2026-12-17';
+const REGS_CHECKED = '2026-12-17 against the 2026-27 AZGFD booklet';
 
 const SEASONS = [
   { id: 'cottontail', name: 'Cottontail rabbit', state: 'AZ', open: '2026-07-01', close: '2027-06-30', bag: 5, poss: 15,
-    methods: 'Firearms, bow, crossbow, air guns, slingshot, falconry, dogs', src: 'https://www.azgfd.com/?p=5358' },
+    methods: 'Any lawful method statewide. In metro units 11M, 25M, 26M and 38M: shotgun shooting shot, bow, crossbow, air gun or slingshot only.', src: 'https://www.azgfd.com/?p=5358' },
   { id: 'quail', name: "Gambel's and scaled quail", state: 'AZ', open: '2026-10-16', close: '2027-02-07', bag: 15, poss: 45,
     methods: 'Shotgun or handgun shooting shot only, bow, crossbow, air guns, falconry, dogs', src: 'https://www.azgfd.com/?p=5358' },
   { id: 'mearns', name: "Mearns' (Montezuma) quail", state: 'AZ', open: '2026-12-04', close: '2027-02-07', bag: 8, poss: 24,
@@ -49,13 +49,16 @@ const LESSONS = [
         'Legal methods and weapons',
         'Blaze orange rules',
         'Tagging and check-in (none for cottontail or quail)',
-        'Carcass rules, such as packing rabbit remains out because of RHDV2'
+        'Carcass and transport rules, such as keeping a wing or foot on quail'
       ]],
       ['h', 'Arizona small game right now'],
       ['ul', [
         'Cottontail: open all year (July 1, 2026 to June 30, 2027). 5 a day, 15 in possession.',
         "Gambel's and scaled quail: Oct. 16, 2026 to Feb. 7, 2027. 15 a day, 45 in possession.",
-        'Quail: shotgun or handgun shooting shot only. Cottontail: any firearm, bow or air gun.',
+        'Quail: shotgun or handgun shooting shot only. Cottontail: any lawful method, except in the metro units around Phoenix and Tucson (11M, 25M, 26M, 38M), where firearms are limited to a shotgun shooting shot.',
+        'Shooting hours: daylight. The booklet has a sunrise and sunset chart for Phoenix. In general, if you can see well enough to shoot safely, you are legal.',
+        'Municipal and county parks and preserves, golf courses and airports are not open, even inside an open unit.',
+        'Game you carry must be identifiable as to species. Each quail needs a fully feathered head, a fully feathered wing, or a leg with the foot attached until you get home.',
         'No shooting within a quarter mile of an occupied home, cabin or camp without the owner\u2019s permission.'
       ]],
       ['h', 'Whose land are you on?'],
@@ -151,7 +154,7 @@ const LESSONS = [
         'Walk slowly. Take 15 to 20 steps, then stand still for 30 seconds. Stopping is what breaks a rabbit\u2019s nerve.',
         'Look for pieces of a rabbit: an eye, an ear, a round grey shape.',
         'A jumped rabbit often stops at 20 to 30 yards to look back. Be ready.',
-        'Sitting rabbit: .22 to the head. Running rabbit: 12 gauge, swing through it.'
+        'Sitting rabbit: .22 to the head. Running rabbit: 12 gauge, swing through it. In the metro units around Phoenix and Tucson (11M, 25M, 26M, 38M), use the shotgun only.'
       ]],
       ['h', 'Field care'],
       ['ul', [
@@ -185,8 +188,10 @@ const LESSONS = [
       ['h', 'Field care'],
       ['ul', [
         'Mark where each bird falls by a bush or rock, and walk straight to it. Downed quail run and hide.',
-        'Keep birds cool and out of the sun. Breast them or pluck them the same day.',
-        'Bag: 15 a day, 45 in possession, through Feb. 7, 2027.'
+        'Keep birds cool and out of the sun. Clean them the same day.',
+        'Leave a fully feathered wing, the head, or a leg with the foot on each bird until you get home. The law requires it, so do not breast them clean in the field.',
+        'Bag: 15 a day, 45 in possession, through Feb. 7, 2027.',
+        'In units 36A, 36B and 36C, endangered masked bobwhites may be present. Know your target.'
       ]]
     ],
     quiz: [
@@ -203,6 +208,7 @@ const LESSONS = [
         'Pinch the belly skin away from the guts, and open it from the pelvis to the ribs with the blade edge up. Do not cut the gut.',
         'Sweep the guts out. Check the liver now. Keep the heart and liver in a zip bag if they are clean.',
         'Wipe the cavity dry, let it cool in the shade, then bag it and put it on ice.',
+        'Game you carry must be identifiable as to species, so leave one furred foot on until you get home.',
         'Put the hide, head, feet and guts in your trash bag and pack them out.'
       ]]
     ]
